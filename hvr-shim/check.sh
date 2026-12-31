@@ -25,7 +25,8 @@ ok(len(b) == len([i for i in new.infolist() if not re.match(r'META-INF/[^/]+\.(S
 changed = sorted(n for n in a if b.get(n) != a[n])
 added = sorted(set(b) - set(a))
 ok(changed == ['AndroidManifest.xml', LIB + 'libopenxr_loader.so'], f'changed entries: {changed}')
-ok(added == ['classes5.dex', LIB + 'libopenxr_loader_hvr.so'], f'added entries: {added}')
+ICONS = ['assets/vr_icon' + n + '.png' for n in ('', '_background', '_foreground')]
+ok(added == ICONS + ['classes5.dex', LIB + 'libopenxr_loader_hvr.so'], f'added entries: {added}')
 dex = b''.join(new.read(n) for n in added if n.endswith('.dex'))
 for c in (b'Lcom/huawei/hvr/LibUpdateClient;', b'Lcom/thru3d/hvr/HvrWindow;'): ok(c in dex, c.decode())
 open(tmp + '/shim.so', 'wb').write(new.read(LIB + 'libopenxr_loader.so'))

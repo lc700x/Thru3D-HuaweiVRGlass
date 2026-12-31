@@ -27,7 +27,8 @@ sh check.sh <Thru3D OpenXR apk> ../Thru3D-HUAWEI-<version>.apk
 - The APK is signed with this PC's Android debug key.
 
 What changes in the APK: the OpenXR loader, the manifest (Huawei launch action, metadata and permissions, target SDK 30),
-and two added files (Huawei's loader and `classes5.dex`). `check.sh` confirms that everything else is identical.
+and added files: Huawei's loader, `classes5.dex` and the 576x324 `assets/vr_icon*.png` that VR Home draws (without them it
+stretches the phone icon). `check.sh` confirms that everything else is identical.
 
 ## Install
 

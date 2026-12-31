@@ -67,9 +67,26 @@ PY
 java -jar "$JAR" b -i "$W/manifest/xml" -o "$W/manifest/out.apk" -f >>"$W/manifest/log" 2>&1
 (cd "$W/add" && unzip -q ../manifest/out.apk AndroidManifest.xml)
 
+# VR Home draws these 576x324 images, like Steam Link's; without them it stretches the phone icon.
+ICONS="assets/vr_icon.png assets/vr_icon_background.png assets/vr_icon_foreground.png"
+LOGO=F:/HuaweiVR-Thru3D/Thru3D-Media-Player/app/godot/branding/thru3d-logo-transparent.png
+py -3 -I - "$LOGO" "$W/add/assets" <<'PY'
+import os, sys
+from PIL import Image
+logo = Image.open(sys.argv[1]).convert('RGBA')
+logo = logo.crop(logo.getchannel('A').point(lambda a: 255 if a > 8 else 0).getbbox())
+logo = logo.resize((420, round(420 * logo.height / logo.width)), Image.LANCZOS)
+back = Image.new('RGBA', (576, 324), (6, 20, 69, 255))  # thru3d-icon-background.svg
+front = Image.new('RGBA', back.size, (0, 0, 0, 0))
+front.paste(logo, ((576 - logo.width) // 2, (324 - logo.height) // 2))
+os.makedirs(sys.argv[2], exist_ok=True)
+for name, image in (('', Image.alpha_composite(back, front)), ('_background', back), ('_foreground', front)):
+    image.save(os.path.join(sys.argv[2], 'vr_icon' + name + '.png'))
+PY
+
 cp "$SRC" "$W/unsigned.apk"
 (cd "$W/add" && "$BT/aapt.exe" remove ../unsigned.apk AndroidManifest.xml $LIB/libopenxr_loader.so &&
-    "$BT/aapt.exe" add ../unsigned.apk AndroidManifest.xml $LIB/libopenxr_loader.so $LIB/libopenxr_loader_hvr.so $DEX) >/dev/null
+    "$BT/aapt.exe" add ../unsigned.apk AndroidManifest.xml $LIB/libopenxr_loader.so $LIB/libopenxr_loader_hvr.so $DEX $ICONS) >/dev/null
 "$BT/zipalign.exe" -f -p 4 "$W/unsigned.apk" "$W/aligned.apk"
 rm "$W/unsigned.apk"
 "$BT/apksigner.bat" sign --ks "$USERPROFILE/.android/debug.keystore" --ks-pass pass:android --out "$OUT" "$W/aligned.apk"
