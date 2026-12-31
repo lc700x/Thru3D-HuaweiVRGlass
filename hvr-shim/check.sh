@@ -11,7 +11,7 @@ ok() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "FAIL  $2"; FAIL=1; fi; 
 "$BT/aapt.exe" dump xmltree "$1" AndroidManifest.xml | sed 's/ (line=[0-9]*)//' >"$T/old"
 "$BT/aapt.exe" dump xmltree "$2" AndroidManifest.xml | sed 's/ (line=[0-9]*)//' >"$T/new"
 "$BT/aapt.exe" dump badging "$2" >"$T/badging" 2>/dev/null
-py -3 -I - "$1" "$2" "$T" <<'PY'
+py -3 -I - "$1" "$2" "$T" "$HERE" <<'PY'
 import re, sys, zipfile
 old, new, tmp = zipfile.ZipFile(sys.argv[1]), zipfile.ZipFile(sys.argv[2]), sys.argv[3]
 fail = []
@@ -25,14 +25,17 @@ ok(len(b) == len([i for i in new.infolist() if not re.match(r'META-INF/[^/]+\.(S
 changed = sorted(n for n in a if n in b and b[n] != a[n])
 added = sorted(set(b) - set(a))
 removed = sorted(set(a) - set(b))
-MENU = 'assets/scripts/depth_backend.'
-ok(removed == [MENU + 'gd.remap', MENU + 'gdc'], f'removed entries: {removed}')
+sys.path.insert(0, sys.argv[4])
+sys.dont_write_bytecode = True
+from faster_scripts import CHANGES
+SCRIPTS = ['assets/scripts/' + n for n in ['depth_backend.gd', *CHANGES]]
+ok(removed == sorted(n + e for n in SCRIPTS for e in ('c', '.remap')), f'removed entries: {removed}')
 ok(changed == ['AndroidManifest.xml', LIB + 'libopenxr_loader.so', 'resources.arsc'], f'changed entries: {changed}')
 ok(new.getinfo('resources.arsc').compress_type == zipfile.ZIP_STORED, 'resource table stored uncompressed')
 ICONS = ['assets/vr_icon' + n + '.png' for n in ('', '_background', '_foreground')]
 HIAI = ['assets/hiai/' + m + s + e for m in ('thru3d', 'zipdepth') for s in ('-320', '-384') for e in ('.blob', '.onnx')]
 HIAI += [LIB + 'libt3ai' + n + '.so' for n in ('', '_enhance', '_ir', '_ir_build', '_ir_build_aipp', '_ir_infershape', '_model_compatible', '_tensor_impl')]
-ok(added == sorted(ICONS + HIAI + ['classes5.dex', LIB + 'libopenxr_loader_hvr.so', LIB + 'libthru3d_hiai.so', MENU + 'gd']), f'added entries: {added}')
+ok(added == sorted(ICONS + HIAI + ['classes5.dex', LIB + 'libopenxr_loader_hvr.so', LIB + 'libthru3d_hiai.so'] + SCRIPTS), f'added entries: {added}')
 dex = b''.join(new.read(n) for n in added if n.endswith('.dex'))
 for c in (b'Lcom/huawei/hvr/LibUpdateClient;', b'Lcom/thru3d/hvr/HvrWindow;'): ok(c in dex, c.decode())
 open(tmp + '/shim.so', 'wb').write(new.read(LIB + 'libopenxr_loader.so'))

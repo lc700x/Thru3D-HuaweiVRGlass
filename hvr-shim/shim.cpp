@@ -725,7 +725,8 @@ bool endsWith(const std::string &s, const char *end) {
 // Android 10 lacks these functions, so they are looked up.
 void (*g_logd)(const __android_log_message *);
 void quietHuawei(const __android_log_message *m) {
-    for (const char *tag : {"CtrlCpp", "HxrController", "HxrSession", "HvrFramework", "HvrFrameworkClass"})
+    for (const char *tag : {"CtrlCpp", "HxrController", "HxrSession", "HvrFramework", "HvrFrameworkClass", "VrParamsRequester",
+                            "DefaultController", "VrControllerManager", "HvrControllerClass", "RenderModule", "VRRenderImplCommon"})
         if (m->tag && !strcmp(m->tag, tag)) return;
     g_logd(m);
 }
@@ -1098,6 +1099,17 @@ void hookDecoder(JNIEnv *env, jobject activity) {
         LOG("hardware decoding: the player's mpv calls were not found");
 }
 
+// The app reads the depth model's input out of a mapped buffer byte by byte, on the thread that draws. This Mali does not
+// cache such memory, which made that take 6 ms for every video frame, so the app gets a normal copy to read from.
+void *mapForReading(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access) {
+    void *mapped = glMapBufferRange(target, offset, length, access);
+    if (!mapped || target != GL_PIXEL_PACK_BUFFER || access != GL_MAP_READ_BIT) return mapped;
+    thread_local std::vector<char> copy;  // the app maps one buffer at a time
+    copy.resize(length);
+    memcpy(copy.data(), mapped, length);
+    return copy.data();
+}
+
 EXPORT XrResult XRAPI_CALL xrCreateInstance(const XrInstanceCreateInfo *ci, XrInstance *out) {
     // Godot asks for 1.1 first and falls back to 1.0.
     if (XR_VERSION_MINOR(ci->applicationInfo.apiVersion) > 0) return XR_ERROR_API_VERSION_UNSUPPORTED;
@@ -1125,6 +1137,9 @@ EXPORT XrResult XRAPI_CALL xrCreateInstance(const XrInstanceCreateInfo *ci, XrIn
             hookDepth(AAssetManager_fromJava(env, assets), chars);
             env->ReleaseStringUTFChars(path, chars);
             hookDecoder(env, g_activity);
+            if (!dlopen("libquest_render_bridge.so", RTLD_NOW) ||
+                !hookImports("libquest_render_bridge.so", "glMapBufferRange", (void *)mapForReading))
+                LOG("the render bridge's glMapBufferRange was not found");
         }
         auto setLogger = (void (*)(void (*)(const __android_log_message *)))dlsym(RTLD_DEFAULT, "__android_log_set_logger");
         g_logd = (decltype(g_logd))dlsym(RTLD_DEFAULT, "__android_log_logd_logger");

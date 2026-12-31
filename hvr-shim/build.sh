@@ -100,6 +100,12 @@ PY
 # The "Depth model runs on" menu with an NPU choice, in place of the app's compiled script.
 mkdir -p "$W/add/assets/scripts"
 cp "$HERE/depth_backend.gd" "$W/add/assets/scripts/"
+# Thru3D's own scripts with less idle work during playback. Their source must be of the same version as the APK.
+APP="$HERE/../Thru3D-Media-Player/app/godot"
+[ -d "$APP" ] || APP="$HERE/../app/godot" # this repository's own copy
+grep -q "config/version=\"$VERSION\"" "$APP/project.godot" || { echo "the Thru3D sources are not version $VERSION"; exit 1; }
+py -3 -I "$HERE/faster_scripts.py" "$APP/scripts" "$W/add/assets/scripts"
+SCRIPTS=$(cd "$W/add" && find assets/scripts -name '*.gd')
 
 # The launch theme gives the splash screen an image as its background. Android 12 takes only a colour there and shows
 # white instead, so the one value is changed to black.
@@ -114,9 +120,9 @@ PY
 
 cp "$SRC" "$W/unsigned.apk"
 (cd "$W/add" && "$BT/aapt.exe" remove ../unsigned.apk AndroidManifest.xml $LIB/libopenxr_loader.so \
-        assets/scripts/depth_backend.gdc assets/scripts/depth_backend.gd.remap resources.arsc &&
+        $(for f in $SCRIPTS; do echo ${f}c $f.remap; done) resources.arsc &&
     "$BT/aapt.exe" add ../unsigned.apk AndroidManifest.xml $LIB/libopenxr_loader.so $LIB/libopenxr_loader_hvr.so $LIB/libthru3d_hiai.so \
-        $LIB/libt3ai*.so assets/hiai/* assets/scripts/depth_backend.gd $DEX $ICONS) >/dev/null
+        $LIB/libt3ai*.so assets/hiai/* $SCRIPTS $DEX $ICONS) >/dev/null
 # aapt would compress the resource table, and Android then refuses the APK.
 py -3 -I -c "
 import sys, zipfile
