@@ -8,6 +8,7 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl32.h>
 #include <GLES2/gl2ext.h>
+#include <android/asset_manager_jni.h>
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <dlfcn.h>
@@ -19,6 +20,7 @@
 
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#include "depth.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1066,6 +1068,19 @@ EXPORT XrResult XRAPI_CALL xrCreateInstance(const XrInstanceCreateInfo *ci, XrIn
         JNIEnv *env = nullptr;
         g_vm->GetEnv((void **)&env, JNI_VERSION_1_6);
         g_activity = env->NewGlobalRef((jobject)android->applicationActivity);
+        static bool depthHooked;
+        if (!depthHooked) {
+            depthHooked = true;
+            jclass cls = env->GetObjectClass(g_activity);
+            jobject assets = env->NewGlobalRef(env->CallObjectMethod(
+                g_activity, env->GetMethodID(cls, "getAssets", "()Landroid/content/res/AssetManager;")));
+            jobject files = env->CallObjectMethod(g_activity, env->GetMethodID(cls, "getFilesDir", "()Ljava/io/File;"));
+            auto path = (jstring)env->CallObjectMethod(
+                files, env->GetMethodID(env->GetObjectClass(files), "getAbsolutePath", "()Ljava/lang/String;"));
+            const char *chars = env->GetStringUTFChars(path, nullptr);
+            hookDepth(AAssetManager_fromJava(env, assets), chars);
+            env->ReleaseStringUTFChars(path, chars);
+        }
         auto setLogger = (void (*)(void (*)(const __android_log_message *)))dlsym(RTLD_DEFAULT, "__android_log_set_logger");
         g_logd = (decltype(g_logd))dlsym(RTLD_DEFAULT, "__android_log_logd_logger");
         if (setLogger && g_logd) setLogger(quietHuawei);

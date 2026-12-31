@@ -6,6 +6,10 @@ set -e
 SRC=$1; JAR=$2; W=$3
 HERE=$(cd "$(dirname "$0")" && pwd -W)
 HVR=F:/vr-sdks/HuaweiVR
+# For depth on the NPU: arctrl's HiAI sources and libraries (lc700x/arctrl at ee0e79f4), and the models made from
+# Thru3D's MNN files (see README.md).
+ARCTRL="$(dirname "$0")/../arctrl-hiai/production/stereo-pipeline/src/main"
+MODELS="$(dirname "$0")/../hiai-model"
 OPENXR=F:/HUAWEI_CV10_EVO/ports/Monado_CV10/src/external/openxr_includes
 SDK="$LOCALAPPDATA/Android/Sdk"
 BT="$SDK/build-tools/36.0.0"
@@ -18,9 +22,18 @@ rm -rf "$W/add" "$W/classes" "$W/manifest"
 mkdir -p "$W/add/$LIB" "$W/classes" "$W/manifest"
 
 "$CXX" --target=aarch64-linux-android29 -shared -fPIC -O2 -std=c++17 -static-libstdc++ -Wall \
-    -fvisibility=hidden -Wl,-Bsymbolic -Wl,--no-undefined -Wl,-soname,libopenxr_loader.so -I"$OPENXR" "$HERE/shim.cpp" \
+    -fvisibility=hidden -Wl,-Bsymbolic -Wl,--no-undefined -Wl,-soname,libopenxr_loader.so -I"$OPENXR" "$HERE/shim.cpp" "$HERE/depth.cpp" \
     -o "$W/add/$LIB/libopenxr_loader.so" -llog -lEGL -lGLESv3 -landroid -ldl
 cp "$HVR/openXRsdk/jni/arm64-v8a/libxr_loader.so" "$W/add/$LIB/libopenxr_loader_hvr.so"
+
+CPP="$(cd "$ARCTRL/cpp" && pwd -W)"
+py -3 -I "$HERE/hiai_private.py" "$CPP/../jniLibs/arm64-v8a" "$W/add/$LIB"
+"$CXX" --target=aarch64-linux-android29 -fPIE -pie -O2 -std=c++20 -fvisibility=hidden -Dhiai=t3ai -Dge=t3 \
+    -I"$CPP" -I"$CPP/hiai/include" "$HERE/hiai.cpp" \
+    "$CPP/hiai_ir_graph_builder.cpp" "$CPP/onnx_initializer_reader.cpp" -o "$W/add/$LIB/libthru3d_hiai.so" \
+    -L"$W/add/$LIB" -lt3ai -lt3ai_ir -lt3ai_ir_build -lt3ai_tensor_impl -llog
+mkdir -p "$W/add/assets/hiai"
+cp "$MODELS"/*.onnx "$MODELS"/*.blob "$W/add/assets/hiai/"
 
 # Huawei's LibUpdateClient with its helpers, and HvrWindow, in a dex of their own after the app's.
 (cd "$W/classes" && unzip -q "$HVR/HVRSDK_XrDemo/libs/hvrbridge.jar" 'com/huawei/hvr/*' 'com/huawei/dfx/*' 'com/huawei/automation/*')
@@ -86,7 +99,8 @@ PY
 
 cp "$SRC" "$W/unsigned.apk"
 (cd "$W/add" && "$BT/aapt.exe" remove ../unsigned.apk AndroidManifest.xml $LIB/libopenxr_loader.so &&
-    "$BT/aapt.exe" add ../unsigned.apk AndroidManifest.xml $LIB/libopenxr_loader.so $LIB/libopenxr_loader_hvr.so $DEX $ICONS) >/dev/null
+    "$BT/aapt.exe" add ../unsigned.apk AndroidManifest.xml $LIB/libopenxr_loader.so $LIB/libopenxr_loader_hvr.so $LIB/libthru3d_hiai.so \
+        $LIB/libt3ai*.so assets/hiai/* $DEX $ICONS) >/dev/null
 "$BT/zipalign.exe" -f -p 4 "$W/unsigned.apk" "$W/aligned.apk"
 rm "$W/unsigned.apk"
 "$BT/apksigner.bat" sign --ks "$USERPROFILE/.android/debug.keystore" --ks-pass pass:android --out "$OUT" "$W/aligned.apk"
