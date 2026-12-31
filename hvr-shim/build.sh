@@ -97,10 +97,31 @@ for name, image in (('', Image.alpha_composite(back, front)), ('_background', ba
     image.save(os.path.join(sys.argv[2], 'vr_icon' + name + '.png'))
 PY
 
+# The "Depth model runs on" menu with an NPU choice, in place of the app's compiled script.
+mkdir -p "$W/add/assets/scripts"
+cp "$HERE/depth_backend.gd" "$W/add/assets/scripts/"
+
+# The launch theme gives the splash screen an image as its background. Android 12 takes only a colour there and shows
+# white instead, so the one value is changed to black.
+py -3 -I - "$SRC" "$W/add/resources.arsc" <<'PY'
+import struct, sys, zipfile
+table = zipfile.ZipFile(sys.argv[1]).read('resources.arsc')
+# android:windowSplashScreenBackground = @mipmap/icon_background -> #ff000000
+old = struct.pack('<IHBBI', 0x0101062c, 8, 0, 0x01, 0x7f0c0001)
+assert table.count(old) == 1
+open(sys.argv[2], 'wb').write(table.replace(old, struct.pack('<IHBBI', 0x0101062c, 8, 0, 0x1c, 0xff000000)))
+PY
+
 cp "$SRC" "$W/unsigned.apk"
-(cd "$W/add" && "$BT/aapt.exe" remove ../unsigned.apk AndroidManifest.xml $LIB/libopenxr_loader.so &&
+(cd "$W/add" && "$BT/aapt.exe" remove ../unsigned.apk AndroidManifest.xml $LIB/libopenxr_loader.so \
+        assets/scripts/depth_backend.gdc assets/scripts/depth_backend.gd.remap resources.arsc &&
     "$BT/aapt.exe" add ../unsigned.apk AndroidManifest.xml $LIB/libopenxr_loader.so $LIB/libopenxr_loader_hvr.so $LIB/libthru3d_hiai.so \
-        $LIB/libt3ai*.so assets/hiai/* $DEX $ICONS) >/dev/null
+        $LIB/libt3ai*.so assets/hiai/* assets/scripts/depth_backend.gd $DEX $ICONS) >/dev/null
+# aapt would compress the resource table, and Android then refuses the APK.
+py -3 -I -c "
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'a') as z: z.write(sys.argv[2], 'resources.arsc', zipfile.ZIP_STORED)
+" "$W/unsigned.apk" "$W/add/resources.arsc"
 "$BT/zipalign.exe" -f -p 4 "$W/unsigned.apk" "$W/aligned.apk"
 rm "$W/unsigned.apk"
 "$BT/apksigner.bat" sign --ks "$USERPROFILE/.android/debug.keystore" --ks-pass pass:android --out "$OUT" "$W/aligned.apk"

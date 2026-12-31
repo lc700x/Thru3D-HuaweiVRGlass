@@ -4,7 +4,7 @@ Repackages the official Thru3D OpenXR APK so that it runs on Huawei's OpenXR 1.0
 app's `libopenxr_loader.so` and translates between Godot 4.7 and Huawei's own loader.
 
 **Status (2026-12-31): runs on a P40 Pro with VR Glass and the 6DoF kit.** The library shows in both eyes and both
-controllers are detected. A test film plays with software decoding, and AI depth runs on the Kirin NPU. Not tested yet:
+controllers are detected. A test film plays with hardware decoding, and AI depth runs on the Kirin NPU. Not tested yet:
 wearing it, button use, seeking, pause, subtitles, SBS films, web, photos, matting, CF20, phone control.
 
 - **Start Huawei VR Home first.** Otherwise the 6DoF kit is not found and the shim falls back to CF20 mode.
@@ -27,13 +27,18 @@ sh check.sh <Thru3D OpenXR apk> ../Thru3D-HUAWEI-<version>.apk
 - The APK is signed with this PC's Android debug key.
 
 What changes in the APK: the OpenXR loader, the manifest (Huawei launch action, metadata and permissions, target SDK 30),
+the depth menu script, one value in the resource table (a black splash screen instead of a white one),
 and added files: Huawei's loader, `classes5.dex` and the 576x324 `assets/vr_icon*.png` that VR Home draws (without them it
 stretches the phone icon). `check.sh` confirms that everything else is identical.
 
 ## Depth on the NPU
 
-`depth.cpp` hooks the app's MNN calls and hands the four video depth models to `libthru3d_hiai.so` (`hiai.cpp`), a
-program that runs them through Huawei's HiAI. It is a separate process because inside the app the phone's
+The playback and library settings have a third choice under "Depth model runs on": **NPU · Kirin**, the default. It
+runs the larger (384x224) model on the NPU. GPU and CPU run it with MNN as the official app does. A choice already
+stored from an earlier build stays, so pick NPU once. `depth_backend.gd` is the app's menu script with that choice added.
+
+`depth.cpp` hooks the app's MNN calls and, when NPU is chosen, hands the model to `libthru3d_hiai.so` (`hiai.cpp`), a
+program that runs it through Huawei's HiAI. It is a separate process because inside the app the phone's
 `libai_client.so` rejects the input buffers. If it fails, the model stays on MNN.
 
 | Model | NPU, ms a frame |
@@ -47,7 +52,6 @@ program that runs them through Huawei's HiAI. It is a separate process because i
   on MNN at the same temperature (9.9 against 7.2 depth maps a second).
 - On one picture the NPU matches ONNX Runtime on a PC with a correlation of 0.9995 or better.
 - The ZipDepth weights are arctrl's, not Thru3D's. Its depth range is narrower than the app's own ZipDepth.
-- `adb shell setprop debug.thru3d.hiai 0` switches back to MNN for comparison.
 - The build also needs two folders beside this one. `arctrl-hiai` is a checkout of lc700x/arctrl (commit ee0e79f4) for
   the HiAI headers, libraries and graph builder. `hiai-model` holds the scripts below and the model files made with
   them, which are not in git. `hiai_private.py` renames the HiAI libraries so that the phone's older copies do not take
@@ -104,6 +108,6 @@ Start it from Huawei's VR home with the glasses connected.
 - No passthrough: the glasses have no camera.
 - Video is drawn into the eye images, because the runtime has no video layers.
 - `kAppEyeSize` and `kEyeSize` at the top of `shim.cpp` set sharpness against speed. They are first guesses.
-- The hardware video decoder cannot allocate its buffers for the app, so video is decoded in software. That played a test
-  film at full rate on a cool phone, and at about half rate on a hot one.
+- Huawei's decoder has too few buffers for the app to keep its pictures, so the shim has mpv copy each one out
+  (`mediacodec-copy`) and keeps the player to its RGBA copy. A video the decoder cannot play is decoded in software.
 - For private use: the APK holds Huawei's loader and HiAI libraries and Thru3D assets that are not under the GPL.

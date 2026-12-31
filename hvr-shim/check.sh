@@ -22,13 +22,17 @@ LIB = 'lib/arm64-v8a/'
 entries = lambda z: {i.filename: (i.CRC, i.file_size) for i in z.infolist() if not re.match(r'META-INF/[^/]+\.(SF|RSA|MF)$', i.filename)}
 a, b = entries(old), entries(new)
 ok(len(b) == len([i for i in new.infolist() if not re.match(r'META-INF/[^/]+\.(SF|RSA|MF)$', i.filename)]), 'no entry twice')
-changed = sorted(n for n in a if b.get(n) != a[n])
+changed = sorted(n for n in a if n in b and b[n] != a[n])
 added = sorted(set(b) - set(a))
-ok(changed == ['AndroidManifest.xml', LIB + 'libopenxr_loader.so'], f'changed entries: {changed}')
+removed = sorted(set(a) - set(b))
+MENU = 'assets/scripts/depth_backend.'
+ok(removed == [MENU + 'gd.remap', MENU + 'gdc'], f'removed entries: {removed}')
+ok(changed == ['AndroidManifest.xml', LIB + 'libopenxr_loader.so', 'resources.arsc'], f'changed entries: {changed}')
+ok(new.getinfo('resources.arsc').compress_type == zipfile.ZIP_STORED, 'resource table stored uncompressed')
 ICONS = ['assets/vr_icon' + n + '.png' for n in ('', '_background', '_foreground')]
 HIAI = ['assets/hiai/' + m + s + e for m in ('thru3d', 'zipdepth') for s in ('-320', '-384') for e in ('.blob', '.onnx')]
 HIAI += [LIB + 'libt3ai' + n + '.so' for n in ('', '_enhance', '_ir', '_ir_build', '_ir_build_aipp', '_ir_infershape', '_model_compatible', '_tensor_impl')]
-ok(added == sorted(ICONS + HIAI + ['classes5.dex', LIB + 'libopenxr_loader_hvr.so', LIB + 'libthru3d_hiai.so']), f'added entries: {added}')
+ok(added == sorted(ICONS + HIAI + ['classes5.dex', LIB + 'libopenxr_loader_hvr.so', LIB + 'libthru3d_hiai.so', MENU + 'gd']), f'added entries: {added}')
 dex = b''.join(new.read(n) for n in added if n.endswith('.dex'))
 for c in (b'Lcom/huawei/hvr/LibUpdateClient;', b'Lcom/thru3d/hvr/HvrWindow;'): ok(c in dex, c.decode())
 open(tmp + '/shim.so', 'wb').write(new.read(LIB + 'libopenxr_loader.so'))

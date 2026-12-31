@@ -1,6 +1,6 @@
 // Runs Thru3D's video depth models on the Kirin NPU. libquest_rvm keeps doing everything around the model (black bar
-// handling before it, smoothing after it); only its MNN inference is answered by libthru3d_hiai.so. Any failure leaves
-// the call to MNN, as does: adb shell setprop debug.thru3d.hiai 0
+// handling before it, smoothing after it); only its MNN inference is answered by libthru3d_hiai.so, while the app's
+// "Depth model runs on" setting says NPU (depth_backend.gd). Any failure leaves the call to MNN.
 #include "depth.h"
 #include <android/asset_manager.h>
 #include <android/log.h>
@@ -12,7 +12,6 @@
 #include <sys/wait.h>
 #include <cstdlib>
 #include <sys/mman.h>
-#include <sys/system_properties.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -45,7 +44,7 @@ Model g_models[] = {{"thru3d-384", 3556744, 384, 224}, {"thru3d-320", 3556744, 3
                     {"zipdepth-384", 12794216, 384, 224}, {"zipdepth-320", 12794216, 320, 192}};
 
 AAssetManager *g_assets;
-std::string g_dir;
+std::string g_dir, g_settings;
 std::mutex g_lock;
 std::map<void *, size_t> g_interpreters;  // the MNN size of each depth model loaded
 
@@ -84,6 +83,28 @@ bool extract(const std::string &file, bool &changed) {
     }
     AAsset_close(asset);
     return good;
+}
+
+// NPU unless the app's settings file says GPU or CPU. The file is read again whenever the app rewrites it.
+bool npuChosen() {
+    static std::mutex lock;
+    static struct stat seen;
+    static bool chosen = true;
+    std::lock_guard<std::mutex> guard(lock);
+    struct stat now{};
+    if (stat(g_settings.c_str(), &now)) return true;
+    if (now.st_ino == seen.st_ino && now.st_size == seen.st_size && now.st_mtim.tv_sec == seen.st_mtim.tv_sec &&
+        now.st_mtim.tv_nsec == seen.st_mtim.tv_nsec)
+        return chosen;
+    FILE *f = fopen(g_settings.c_str(), "r");
+    if (!f) return chosen;
+    seen = now;
+    chosen = true;
+    char line[256];
+    while (fgets(line, sizeof(line), f))
+        if (!strncmp(line, "depth_backend=", 14)) chosen = strstr(line, "\"npu\"");
+    fclose(f);
+    return chosen;
 }
 
 bool transfer(int socket, bool sending, void *data, size_t size) {
@@ -188,11 +209,9 @@ int runSession(void *net, void *session) {
             if (it != g_interpreters.end() && it->second == each.mnnBytes && input == 3 * each.width * each.height * (int)sizeof(float))
                 m = &each;
     }
-    char off[PROP_VALUE_MAX] = {};
-    __system_property_get("debug.thru3d.hiai", off);
     timespec start{}, end{};
     clock_gettime(CLOCK_MONOTONIC, &start);
-    if (m && off[0] != '0') {
+    if (m && npuChosen()) {
         std::lock_guard<std::mutex> guard(m->busy);
         if (prepare(*m)) {
             t_depth.resize((size_t)m->width * m->height);
@@ -269,6 +288,7 @@ bool hookImports(const char *library, const char *symbol, void *mine) {
 void hookDepth(AAssetManager *assets, const char *filesDir) {
     g_assets = assets;
     g_dir = std::string(filesDir) + "/hiai";
+    g_settings = std::string(filesDir) + "/player_settings.cfg";  // Godot's user://
     void *lib = dlopen("libquest_rvm.so", RTLD_NOW);
     if (!lib) { LOG("dlopen: %s", dlerror()); return; }
     g_tensorBytes = (decltype(g_tensorBytes))dlsym(lib, "_ZNK3MNN6Tensor4sizeEv");

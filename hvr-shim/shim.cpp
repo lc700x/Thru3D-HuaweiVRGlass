@@ -1054,6 +1054,50 @@ EXPORT XrResult XRAPI_CALL xrEnumerateInstanceExtensionProperties(const char *, 
     return XR_SUCCESS;
 }
 
+// Hardware video decoding. Thru3D asks mpv for "mediacodec", which passes the decoder's own buffers on as pictures;
+// Huawei's decoder has too few for that and stops returning frames. "mediacodec-copy" runs the same decoder but copies
+// each picture out and returns the buffer at once. The player must then draw its own RGBA copy of every picture, as it
+// does on QIYU's VR700: it can keep the decoder's image only with "mediacodec".
+using SetString = int (*)(void *, const char *, const char *);
+SetString g_setOption, g_setProperty;
+
+const char *decoderFor(const char *name, const char *value) {
+    return !strcmp(name, "hwdec") && !strcmp(value, "mediacodec") ? "mediacodec-copy" : value;
+}
+int setOption(void *mpv, const char *name, const char *value) { return g_setOption(mpv, name, decoderFor(name, value)); }
+int setProperty(void *mpv, const char *name, const char *value) { return g_setProperty(mpv, name, decoderFor(name, value)); }
+
+void (*g_setDirect)(JNIEnv *, jobject, jlong, jboolean);
+
+void JNICALL copyDecoderImages(JNIEnv *env, jobject self, jlong handle, jboolean) {
+    g_setDirect(env, self, handle, JNI_FALSE);
+}
+
+void hookDecoder(JNIEnv *env, jobject activity) {
+    // The app loads its player only when first needed; load it now so the changes are in place before any video.
+    void *player = dlopen("libquest_mpv.so", RTLD_NOW);
+    if (!player) { LOG("dlopen: %s", dlerror()); return; }
+    g_setDirect = (decltype(g_setDirect))dlsym(player, "Java_org_vrpassthroughplayer_plugin_MpvSourceNative_setDirect");
+    jobject loader = env->CallObjectMethod(env->GetObjectClass(activity),
+        env->GetMethodID(env->FindClass("java/lang/Class"), "getClassLoader", "()Ljava/lang/ClassLoader;"));
+    auto cls = (jclass)env->CallObjectMethod(loader,
+        env->GetMethodID(env->FindClass("java/lang/ClassLoader"), "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"),
+        env->NewStringUTF("org.vrpassthroughplayer.plugin.MpvSourceNative"));
+    const JNINativeMethod method{"setDirect", "(JZ)V", (void *)copyDecoderImages};
+    if (env->ExceptionCheck() || !g_setDirect || env->RegisterNatives(cls, &method, 1)) {
+        env->ExceptionClear();
+        LOG("hardware decoding: the player's setDirect was not found");
+        return;  // leave "mediacodec": a player keeping decoder images would show nothing with copies
+    }
+    void *mpv = dlopen("libmpv.so", RTLD_NOW);
+    g_setOption = mpv ? (SetString)dlsym(mpv, "mpv_set_option_string") : nullptr;
+    g_setProperty = mpv ? (SetString)dlsym(mpv, "mpv_set_property_string") : nullptr;
+    if (!g_setOption || !g_setProperty ||
+        !hookImports("libquest_mpv.so", "mpv_set_option_string", (void *)setOption) ||
+        !hookImports("libquest_mpv.so", "mpv_set_property_string", (void *)setProperty))
+        LOG("hardware decoding: the player's mpv calls were not found");
+}
+
 EXPORT XrResult XRAPI_CALL xrCreateInstance(const XrInstanceCreateInfo *ci, XrInstance *out) {
     // Godot asks for 1.1 first and falls back to 1.0.
     if (XR_VERSION_MINOR(ci->applicationInfo.apiVersion) > 0) return XR_ERROR_API_VERSION_UNSUPPORTED;
@@ -1080,6 +1124,7 @@ EXPORT XrResult XRAPI_CALL xrCreateInstance(const XrInstanceCreateInfo *ci, XrIn
             const char *chars = env->GetStringUTFChars(path, nullptr);
             hookDepth(AAssetManager_fromJava(env, assets), chars);
             env->ReleaseStringUTFChars(path, chars);
+            hookDecoder(env, g_activity);
         }
         auto setLogger = (void (*)(void (*)(const __android_log_message *)))dlsym(RTLD_DEFAULT, "__android_log_set_logger");
         g_logd = (decltype(g_logd))dlsym(RTLD_DEFAULT, "__android_log_logd_logger");
