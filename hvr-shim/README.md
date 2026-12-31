@@ -49,9 +49,32 @@ program that runs them through Huawei's HiAI. It is a separate process because i
 - The ZipDepth weights are arctrl's, not Thru3D's. Its depth range is narrower than the app's own ZipDepth.
 - `adb shell setprop debug.thru3d.hiai 0` switches back to MNN for comparison.
 - The build also needs two folders beside this one. `arctrl-hiai` is a checkout of lc700x/arctrl (commit ee0e79f4) for
-  the HiAI headers, libraries and graph builder. `hiai-model` holds `<model>.onnx` and `<model>.blob`, made from the
-  app's models with the scripts there; keep them out of git. `hiai_private.py` renames the HiAI libraries so that the
-  phone's older copies do not take their place, and needs Python 3 (`py -3`).
+  the HiAI headers, libraries and graph builder. `hiai-model` holds the scripts below and the model files made with
+  them, which are not in git. `hiai_private.py` renames the HiAI libraries so that the phone's older copies do not take
+  their place, and needs Python 3 (`py -3`).
+
+### Model files
+
+Each model is `<name>.onnx` with its HiAI graph recipe `<name>.blob`. Run from the repository root in Git Bash, in a
+Python environment with MNN 3.6.3, onnx 1.24.0, onnxruntime and numpy. `<work>` is an empty folder outside
+`hiai-model`, because the build packs every `.onnx` and `.blob` in that folder.
+
+```sh
+unzip -j <Thru3D OpenXR apk> assets/depth-mnn/thru3d_depth.mnn assets/depth-mnn/thru3d_depth_cpu.mnn -d <work>
+gh api "repos/lc700x/arctrl/contents/production/stereo-pipeline/src/main/assets/zipdepth_base_672x384_fp32.onnx?ref=ee0e79f43e166c365b3d341afa8bde27e606caea" \
+    -H "Accept: application/vnd.github.raw" > <work>/zipdepth_672.onnx
+
+for v in thru3d-384:thru3d_depth thru3d-320:thru3d_depth_cpu; do
+    mnnconvert -f MNN --modelFile <work>/${v#*:}.mnn --JsonFile <work>/${v%:*}.json
+    python hiai-model/mnn2onnx.py <work>/${v%:*}.json hiai-model/${v%:*}.onnx
+    python hiai-model/cmp.py <work>/${v#*:}.mnn hiai-model/${v%:*}.onnx    # should differ by 0.00001 at most
+done
+python hiai-model/zipdepth_resize.py <work>/zipdepth_672.onnx hiai-model/zipdepth-384.onnx 384 224
+python hiai-model/zipdepth_resize.py <work>/zipdepth_672.onnx hiai-model/zipdepth-320.onnx 320 192
+for n in thru3d-384 thru3d-320 zipdepth-384 zipdepth-320; do
+    python arctrl-hiai/scripts/export-hiai-ir-blob.py --onnx hiai-model/$n.onnx --output hiai-model/$n.blob
+done
+```
 
 ## Install
 

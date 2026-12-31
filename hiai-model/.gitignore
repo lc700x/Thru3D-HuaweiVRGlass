@@ -1,0 +1,4 @@
+# Model files are made from Thru3D weights and arctrl weights: only the scripts are committed.
+*
+!.gitignore
+!*.py
